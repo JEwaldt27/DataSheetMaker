@@ -38,14 +38,16 @@ namespace DataSheetMaker
         {
             try
             {
-                string apiKey = GetWindowsCredentialSecret("OpenAI_API_Key");
+                bool useClaude = (CbAiProvider.SelectedIndex == 1);
+
+                string credentialName = useClaude ? "Anthropic_API_Key" : "OpenAI_API_Key";
+                string apiKey = GetWindowsCredentialSecret(credentialName);
                 if (string.IsNullOrWhiteSpace(apiKey))
                 {
-                    MessageBox.Show("Windows Credential 'OpenAI_API_Key' was not found (Generic Credential).",
+                    MessageBox.Show($"Windows Credential '{credentialName}' was not found (Generic Credential).",
                         "Missing API Key", MessageBoxButton.OK, MessageBoxImage.Error);
                     return;
                 }
-
 
                 string url = TbUrl.Text.Trim();
                 string productName = TbProductName.Text.Trim();
@@ -81,7 +83,9 @@ namespace DataSheetMaker
 
                 TbStatus.Text = "Generating datasheet...";
                 string prompt = BuildPrompt(url, productName, notes, sourceText);
-                string markdown = await CallOpenAiAsync(apiKey, prompt);
+                string markdown = useClaude
+                    ? await CallClaudeAsync(apiKey, prompt)
+                    : await CallOpenAiAsync(apiKey, prompt);
 
                 TbOutput.Text = markdown;
                 TbStatus.Text = "Done.";
@@ -202,6 +206,42 @@ namespace DataSheetMaker
             var content = (string?)obj["choices"]?[0]?["message"]?["content"];
             if (string.IsNullOrWhiteSpace(content))
                 throw new Exception("OpenAI API returned an empty response.");
+
+            return content.Trim();
+        }
+
+        private async Task<string> CallClaudeAsync(string apiKey, string prompt)
+        {
+            var requestUri = "https://api.anthropic.com/v1/messages";
+
+            var requestBody = new
+            {
+                model = "claude-sonnet-4-6",
+                max_tokens = 4096,
+                system = "You are an expert AV/IT datasheet generator.",
+                messages = new object[]
+                {
+                    new { role = "user", content = prompt }
+                }
+            };
+
+            string json = JsonConvert.SerializeObject(requestBody);
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, requestUri);
+            req.Headers.Add("x-api-key", apiKey);
+            req.Headers.Add("anthropic-version", "2023-06-01");
+            req.Content = new StringContent(json, Encoding.UTF8, "application/json");
+
+            using HttpResponseMessage resp = await _httpClient.SendAsync(req);
+            string respJson = await resp.Content.ReadAsStringAsync();
+
+            if (!resp.IsSuccessStatusCode)
+                throw new Exception($"Anthropic API error ({(int)resp.StatusCode}): {respJson}");
+
+            var obj = JObject.Parse(respJson);
+            var content = (string?)obj["content"]?[0]?["text"];
+            if (string.IsNullOrWhiteSpace(content))
+                throw new Exception("Anthropic API returned an empty response.");
 
             return content.Trim();
         }
