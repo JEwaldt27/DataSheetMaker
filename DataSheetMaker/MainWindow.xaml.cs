@@ -216,7 +216,7 @@ namespace DataSheetMaker
 
             var requestBody = new
             {
-                model = "claude-sonnet-4-6",
+                model = "claude-opus-5-5",
                 max_tokens = 4096,
                 system = "You are an expert AV/IT datasheet generator.",
                 messages = new object[]
