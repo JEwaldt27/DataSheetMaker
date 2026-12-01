@@ -165,15 +165,30 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
                         <TextBlock Text="AI provider" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                        <ComboBox x:Name="CbAiProvider" Grid.Column="1" SelectedIndex="0" HorizontalAlignment="Stretch">
+                        <ComboBox x:Name="CbAiProvider" Grid.Column="1" SelectedIndex="1" HorizontalAlignment="Stretch"
+                                  SelectionChanged="CbAiProvider_SelectionChanged">
                             <ComboBoxItem Content="OpenAI"/>
                             <ComboBoxItem Content="Claude"/>
                         </ComboBox>
 
-                        <Button x:Name="BtnGenerate" Grid.Row="1" Grid.ColumnSpan="2"
+                        <TextBlock Grid.Row="1" Text="Model" VerticalAlignment="Center" Margin="0,10,12,0"/>
+                        <Grid Grid.Row="1" Grid.Column="1" Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="CbModel" HorizontalAlignment="Stretch"
+                                      SelectionChanged="CbModel_SelectionChanged"
+                                      ToolTip="Models currently available to your API key"/>
+                            <Button x:Name="BtnRefreshModels" Grid.Column="1" Style="{StaticResource IconButton}"
+                                    Content="&#xE72C;" ToolTip="Refresh the model list" Click="BtnRefreshModels_Click"/>
+                        </Grid>
+
+                        <Button x:Name="BtnGenerate" Grid.Row="2" Grid.ColumnSpan="2"
                                 Style="{DynamicResource AccentButtonStyle}"
                                 HorizontalAlignment="Stretch" Height="40" Margin="0,14,0,0"
                                 Click="BtnGenerate_Click">

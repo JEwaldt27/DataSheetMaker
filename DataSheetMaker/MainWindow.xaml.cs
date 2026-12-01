@@ -25,11 +25,109 @@ namespace DataSheetMaker
 {
     public partial class MainWindow : Window
     {
-        private static readonly HttpClient _httpClient = new HttpClient();
+        // Larger models can take a few minutes on long source text; the default 100 s is too short.
+        private static readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+
+        // Model lists already fetched this session, per provider ("Claude" / "OpenAI").
+        private readonly Dictionary<string, List<ModelInfo>> _modelCache = new();
+        private int _modelLoadVersion;
+        private bool _restoringModel;
 
         public MainWindow()
         {
             InitializeComponent();
+            Loaded += async (_, _) => await LoadModelsAsync(forceRefresh: false);
+        }
+
+        private bool UseClaude => CbAiProvider.SelectedIndex == 1;
+        private string ProviderName => UseClaude ? "Claude" : "OpenAI";
+
+        // ===================== MODEL LIST =====================
+
+        private async void CbAiProvider_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        {
+            if (!IsLoaded) return; // the initial selection is handled by the Loaded event
+            Logger.Info($"AI provider changed to {ProviderName}.");
+            await LoadModelsAsync(forceRefresh: false);
+        }
+
+        private async void BtnRefreshModels_Click(object sender, RoutedEventArgs e)
+        {
+            await LoadModelsAsync(forceRefresh: true);
+        }
+
+        private void CbModel_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        {
+            if (_restoringModel || CbModel.SelectedItem is not ModelInfo model) return;
+            if (UseClaude) AppSettings.Current.ClaudeModel = model.Id;
+            else AppSettings.Current.OpenAiModel = model.Id;
+            try { AppSettings.Save(); } catch (Exception ex) { Logger.Warn($"Could not save model choice: {ex.Message}"); }
+            Logger.Info($"{ProviderName} model set to {model.Id}.");
+        }
+
+        /// <summary>
+        /// Fills the Model dropdown with the models the selected provider offers to the user's key,
+        /// then selects the last model used (or the default). Falls back to the default model if the
+        /// list can't be fetched.
+        /// </summary>
+        private async Task LoadModelsAsync(bool forceRefresh)
+        {
+            int version = ++_modelLoadVersion;   // ignore results from an older request if the provider changes again
+            string provider = ProviderName;
+            bool claude = UseClaude;
+            string preferred = claude ? AppSettings.Current.ClaudeModel : AppSettings.Current.OpenAiModel;
+            string fallback = claude ? ModelCatalog.DefaultClaudeModel : ModelCatalog.DefaultOpenAiModel;
+
+            List<ModelInfo> models;
+            string? error = null;
+
+            if (!forceRefresh && _modelCache.TryGetValue(provider, out var cached))
+            {
+                models = cached;
+            }
+            else
+            {
+                CbModel.IsEnabled = false;
+                BtnRefreshModels.IsEnabled = false;
+                TbStatus.Text = $"Loading {provider} models...";
+                try
+                {
+                    string credentialName = claude ? "Anthropic_API_Key" : "OpenAI_API_Key";
+                    string? apiKey = GetWindowsCredentialSecret(credentialName);
+                    if (string.IsNullOrWhiteSpace(apiKey))
+                        throw new Exception($"Windows Credential '{credentialName}' was not found.");
+
+                    models = claude
+                        ? await ModelCatalog.GetClaudeModelsAsync(_httpClient, apiKey)
+                        : await ModelCatalog.GetOpenAiModelsAsync(_httpClient, apiKey);
+                    if (models.Count == 0)
+                        throw new Exception("The provider returned no usable models.");
+
+                    _modelCache[provider] = models;
+                    Logger.Info($"Loaded {models.Count} {provider} models: {string.Join(", ", models.Select(m => m.Id))}");
+                }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                    Logger.Error($"Could not load {provider} models; using the default model only.", ex);
+                    models = new List<ModelInfo> { new ModelInfo(fallback, fallback) };
+                }
+            }
+
+            if (version != _modelLoadVersion) return; // provider changed while loading
+
+            _restoringModel = true;
+            CbModel.ItemsSource = models;
+            CbModel.SelectedItem = models.FirstOrDefault(m => m.Id == preferred)
+                                   ?? models.FirstOrDefault(m => m.Id == fallback)
+                                   ?? models[0];
+            _restoringModel = false;
+
+            CbModel.IsEnabled = true;
+            BtnRefreshModels.IsEnabled = true;
+            TbStatus.Text = error == null
+                ? $"{models.Count} {provider} models available."
+                : $"Couldn't load the {provider} model list ({error}) – using {fallback}.";
         }
 
         // ===================== UI EVENTS =====================
@@ -38,8 +136,15 @@ namespace DataSheetMaker
         {
             try
             {
-                bool useClaude = (CbAiProvider.SelectedIndex == 1);
-                Logger.Info($"Generate clicked. Provider: {(useClaude ? "Claude" : "OpenAI")}");
+                bool useClaude = UseClaude;
+                if (CbModel.SelectedItem is not ModelInfo selectedModel)
+                {
+                    MessageBox.Show("Choose a model first.", "No Model Selected",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                string model = selectedModel.Id;
+                Logger.Info($"Generate clicked. Provider: {ProviderName}, model: {model}");
 
                 string credentialName = useClaude ? "Anthropic_API_Key" : "OpenAI_API_Key";
                 string? apiKey = GetWindowsCredentialSecret(credentialName);
@@ -100,13 +205,13 @@ namespace DataSheetMaker
 
                 Logger.Block("SOURCE TEXT", sourceText);
 
-                TbStatus.Text = "Generating datasheet...";
+                TbStatus.Text = $"Generating datasheet with {model}...";
                 string prompt = BuildPrompt(url, productName, notes, sourceText);
                 Logger.Block("PROMPT", prompt);
 
                 string markdown = useClaude
-                    ? await CallClaudeAsync(apiKey, prompt)
-                    : await CallOpenAiAsync(apiKey, prompt);
+                    ? await CallClaudeAsync(apiKey, model, prompt)
+                    : await CallOpenAiAsync(apiKey, model, prompt);
 
                 Logger.Block("DATASHEET MARKDOWN", markdown);
 
@@ -290,28 +395,30 @@ namespace DataSheetMaker
 
         // ===================== OPENAI =====================
 
-        private async Task<string> CallOpenAiAsync(string apiKey, string prompt)
+        private async Task<string> CallOpenAiAsync(string apiKey, string model, string prompt)
         {
             var requestUri = "https://api.openai.com/v1/chat/completions";
 
-            var requestBody = new
+            var requestBody = new JObject
             {
-                model = "gpt-4.1-mini",
-                messages = new object[]
+                ["model"] = model,
+                ["messages"] = new JArray
                 {
-                    new { role = "system", content = "You are an expert AV/IT datasheet generator." },
-                    new { role = "user", content = prompt }
+                    new JObject { ["role"] = "system", ["content"] = "You are an expert AV/IT datasheet generator." },
+                    new JObject { ["role"] = "user", ["content"] = prompt },
                 },
-                temperature = 0.2
             };
+            // Reasoning models (o-series, GPT-5 and later) reject a custom temperature.
+            if (ModelCatalog.OpenAiSupportsTemperature(model))
+                requestBody["temperature"] = 0.2;
 
-            string json = JsonConvert.SerializeObject(requestBody);
+            string json = requestBody.ToString(Formatting.None);
 
             using var req = new HttpRequestMessage(HttpMethod.Post, requestUri);
             req.Headers.Add("Authorization", $"Bearer {apiKey}");
             req.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
-            Logger.Info($"Calling OpenAI: POST {requestUri}, model {requestBody.model}, request size {json.Length} chars.");
+            Logger.Info($"Calling OpenAI: POST {requestUri}, model {model}, request size {json.Length} chars.");
             var sw = System.Diagnostics.Stopwatch.StartNew();
             using HttpResponseMessage resp = await _httpClient.SendAsync(req);
             string respJson = await resp.Content.ReadAsStringAsync();
@@ -324,34 +431,43 @@ namespace DataSheetMaker
             var obj = JObject.Parse(respJson);
             var content = (string?)obj["choices"]?[0]?["message"]?["content"];
             if (string.IsNullOrWhiteSpace(content))
-                throw new Exception("OpenAI API returned an empty response.");
+                throw new Exception($"OpenAI API returned an empty response (finish_reason: {(string?)obj["choices"]?[0]?["finish_reason"] ?? "unknown"}).");
 
             return content.Trim();
         }
 
-        private async Task<string> CallClaudeAsync(string apiKey, string prompt)
+        private async Task<string> CallClaudeAsync(string apiKey, string model, string prompt)
         {
             var requestUri = "https://api.anthropic.com/v1/messages";
 
-            var requestBody = new
+            var requestBody = new JObject
             {
-                model = "claude-opus-5-5",
-                max_tokens = 4096,
-                system = "You are an expert AV/IT datasheet generator.",
-                messages = new object[]
+                ["model"] = model,
+                // Room for the datasheet plus any thinking the model does first.
+                ["max_tokens"] = 16000,
+                ["system"] = "You are an expert AV/IT datasheet generator.",
+                ["messages"] = new JArray
                 {
-                    new { role = "user", content = prompt }
-                }
+                    new JObject { ["role"] = "user", ["content"] = prompt },
+                },
             };
 
-            string json = JsonConvert.SerializeObject(requestBody);
+            // If this model's safety classifiers decline the request, let the API retry it on a
+            // suitable fallback model instead of failing.
+            bool useFallback = ModelCatalog.ClaudeSupportsServerFallback(model);
+            if (useFallback)
+                requestBody["fallbacks"] = "default";
+
+            string json = requestBody.ToString(Formatting.None);
 
             using var req = new HttpRequestMessage(HttpMethod.Post, requestUri);
             req.Headers.Add("x-api-key", apiKey);
             req.Headers.Add("anthropic-version", "2023-06-01");
+            if (useFallback)
+                req.Headers.Add("anthropic-beta", "server-side-fallback-2026-07-01");
             req.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
-            Logger.Info($"Calling Anthropic: POST {requestUri}, model {requestBody.model}, max_tokens {requestBody.max_tokens}, request size {json.Length} chars.");
+            Logger.Info($"Calling Anthropic: POST {requestUri}, model {model}, max_tokens 16000, fallbacks {(useFallback ? "default" : "off")}, request size {json.Length} chars.");
             var sw = System.Diagnostics.Stopwatch.StartNew();
             using HttpResponseMessage resp = await _httpClient.SendAsync(req);
             string respJson = await resp.Content.ReadAsStringAsync();
@@ -361,15 +477,29 @@ namespace DataSheetMaker
             if (!resp.IsSuccessStatusCode)
                 throw new Exception($"Anthropic API error ({(int)resp.StatusCode}): {respJson}");
 
+            var obj = JObject.Parse(respJson);
+            string stopReason = (string?)obj["stop_reason"] ?? "unknown";
+            string answeredBy = (string?)obj["model"] ?? model;
+            if (answeredBy != model)
+                Logger.Info($"Request was answered by fallback model {answeredBy}.");
+
+            if (stopReason == "refusal")
+            {
+                string category = (string?)obj["stop_details"]?["category"] ?? "unspecified";
+                throw new Exception($"{answeredBy} declined this request (refusal category: {category}). Try different source text or another model.");
+            }
+
             // The response can hold several content blocks (e.g. a "thinking" block before the
             // answer), so join every "text" block instead of assuming the first block is the answer.
-            var obj = JObject.Parse(respJson);
             var textBlocks = (obj["content"] as JArray ?? new JArray())
                 .Where(b => (string?)b["type"] == "text")
                 .Select(b => (string?)b["text"]);
             string content = string.Join("\n", textBlocks);
+
+            if (stopReason == "max_tokens")
+                throw new Exception("The datasheet was cut off because it hit the output length limit. Try a shorter source or another model.");
             if (string.IsNullOrWhiteSpace(content))
-                throw new Exception($"Anthropic API returned no text (stop_reason: {(string?)obj["stop_reason"] ?? "unknown"}).");
+                throw new Exception($"Anthropic API returned no text (stop_reason: {stopReason}).");
 
             return content.Trim();
         }

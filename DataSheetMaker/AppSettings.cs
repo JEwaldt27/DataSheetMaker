@@ -13,6 +13,10 @@ namespace DataSheetMaker
         /// <summary>"System" (follow Windows), "Light" or "Dark".</summary>
         public string Theme { get; set; } = "System";
 
+        /// <summary>Last model picked for each provider (restored when the app starts).</summary>
+        public string ClaudeModel { get; set; } = ModelCatalog.DefaultClaudeModel;
+        public string OpenAiModel { get; set; } = ModelCatalog.DefaultOpenAiModel;
+
         public static AppSettings Current { get; private set; } = new AppSettings();
 
         public static string AppDataFolder { get; } = Path.Combine(
