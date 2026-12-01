@@ -32,6 +32,27 @@ namespace DataSheetMaker   // <-- your namespace
             };
         }
 
+        protected override void OnStartup(StartupEventArgs e)
+        {
+            base.OnStartup(e);
+            ApplyTheme(AppSettings.Current.Theme);
+        }
+
+        /// <summary>
+        /// Applies the Windows 11 (Fluent) theme. "System" follows the Windows light/dark setting,
+        /// including when it changes while the app is open.
+        /// </summary>
+        public static void ApplyTheme(string theme)
+        {
+            Current.ThemeMode = theme switch
+            {
+                "Light" => ThemeMode.Light,
+                "Dark" => ThemeMode.Dark,
+                _ => ThemeMode.System,
+            };
+            Logger.Info($"Theme: {theme}");
+        }
+
         protected override void OnExit(ExitEventArgs e)
         {
             Logger.Info($"App exiting (exit code {e.ApplicationExitCode}).");

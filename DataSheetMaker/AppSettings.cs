@@ -10,12 +10,15 @@ namespace DataSheetMaker
     {
         public bool LoggingEnabled { get; set; }
 
+        /// <summary>"System" (follow Windows), "Light" or "Dark".</summary>
+        public string Theme { get; set; } = "System";
+
+        public static AppSettings Current { get; private set; } = new AppSettings();
+
         public static string AppDataFolder { get; } = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DataSheetMaker");
 
         private static string SettingsPath => Path.Combine(AppDataFolder, "settings.json");
-
-        public static AppSettings Current { get; private set; } = new AppSettings();
 
         public static void Load()
         {

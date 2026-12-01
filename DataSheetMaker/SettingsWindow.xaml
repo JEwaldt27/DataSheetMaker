@@ -1,27 +1,84 @@
 <Window x:Class="DataSheetMaker.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Settings" Width="520" SizeToContent="Height"
+        Title="Settings" Width="560" SizeToContent="Height"
         ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False">
-    <StackPanel Margin="15">
-        <GroupBox Header="Logging" Padding="8">
-            <StackPanel>
-                <CheckBox x:Name="CbLogging" Content="Enable logging (write a .txt log of everything the app does)"/>
-                <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Foreground="Gray"
-                           Text="The log includes your inputs, the text sent to the AI, its response, and full error details. API keys are never written."/>
-                <TextBlock Margin="0,10,0,2" Text="Log folder:"/>
-                <TextBox x:Name="TbLogFolder" IsReadOnly="True"/>
-                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                    <Button x:Name="BtnOpenLogFolder" Content="Open Log Folder" Width="130" Height="26"
-                            Click="BtnOpenLogFolder_Click"/>
-                </StackPanel>
-            </StackPanel>
-        </GroupBox>
 
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,15,0,0">
-            <Button Content="OK" Width="90" Height="28" Margin="0,0,8,0" IsDefault="True" Click="BtnOk_Click"/>
-            <Button Content="Cancel" Width="90" Height="28" IsCancel="True"/>
+    <Window.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="18"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+        <Style x:Key="CardTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+        </Style>
+    </Window.Resources>
+
+    <StackPanel Margin="20">
+        <TextBlock Text="Settings" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,16"/>
+
+        <!-- Appearance -->
+        <Border Style="{StaticResource Card}">
+            <DockPanel>
+                <ComboBox x:Name="CbTheme" DockPanel.Dock="Right" Width="150" VerticalAlignment="Center">
+                    <ComboBoxItem Content="Use system setting" Tag="System"/>
+                    <ComboBoxItem Content="Light" Tag="Light"/>
+                    <ComboBoxItem Content="Dark" Tag="Dark"/>
+                </ComboBox>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Style="{StaticResource CardTitle}" Text="Appearance"/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0"
+                               Text="Choose light or dark mode, or follow the Windows setting."/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Logging -->
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <DockPanel>
+                    <CheckBox x:Name="CbLogging" DockPanel.Dock="Right" VerticalAlignment="Center" Content="On"/>
+                    <StackPanel Margin="0,0,16,0">
+                        <TextBlock Style="{StaticResource CardTitle}" Text="Logging"/>
+                        <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0"
+                                   Text="Write a .txt log of everything the app does: your inputs, the text sent to the AI, its response, and full error details. API keys are never written."/>
+                    </StackPanel>
+                </DockPanel>
+
+                <TextBlock Text="Log folder" Margin="0,14,0,6"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="TbLogFolder" IsReadOnly="True"/>
+                    <Button x:Name="BtnOpenLogFolder" Grid.Column="1" Margin="8,0,0,0" Padding="12,6"
+                            Click="BtnOpenLogFolder_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE838;"
+                                       VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock Text="Open"/>
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button Content="Save" Width="100" Height="34" Margin="0,0,8,0" IsDefault="True"
+                    Style="{DynamicResource AccentButtonStyle}" Click="BtnOk_Click"/>
+            <Button Content="Cancel" Width="100" Height="34" IsCancel="True"/>
         </StackPanel>
     </StackPanel>
 </Window>

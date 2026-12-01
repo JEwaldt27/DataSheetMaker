@@ -71,8 +71,7 @@ namespace DataSheetMaker
                     return;
                 }
 
-                BtnGenerate.IsEnabled = false;
-                BtnExportPdf.IsEnabled = false;
+                SetBusy(true);
                 TbOutput.Text = string.Empty;
 
                 string sourceText;
@@ -112,20 +111,88 @@ namespace DataSheetMaker
                 Logger.Block("DATASHEET MARKDOWN", markdown);
 
                 TbOutput.Text = markdown;
-                TbStatus.Text = "Done.";
-                BtnExportPdf.IsEnabled = true;
+                TbStatus.Text = "Done. Review the Markdown, then export to PDF.";
                 Logger.Info("Generate finished successfully.");
             }
             catch (Exception ex)
             {
                 Logger.Error("Generate failed.", ex);
-                TbStatus.Text = "Error.";
+                TbStatus.Text = "Something went wrong – see the error message.";
                 MessageBox.Show(ex.Message, "Generate Error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
-                BtnGenerate.IsEnabled = true;
+                SetBusy(false);
+            }
+        }
+
+        /// <summary>Disables Generate and shows the progress bar while a datasheet is being generated.</summary>
+        private void SetBusy(bool busy)
+        {
+            BtnGenerate.IsEnabled = !busy;
+            PbBusy.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+            UpdateOutputState();
+        }
+
+        private void TbOutput_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+        {
+            UpdateOutputState();
+        }
+
+        /// <summary>Shows the empty-state hint and enables Copy / Export only when there is Markdown.</summary>
+        private void UpdateOutputState()
+        {
+            if (EmptyState == null || BtnCopy == null || BtnExportPdf == null) return; // still loading
+            bool hasText = !string.IsNullOrWhiteSpace(TbOutput.Text);
+            EmptyState.Visibility = hasText ? Visibility.Collapsed : Visibility.Visible;
+            BtnCopy.IsEnabled = hasText;
+            BtnExportPdf.IsEnabled = hasText && BtnGenerate.IsEnabled;
+        }
+
+        private void BtnCopy_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Clipboard.SetText(TbOutput.Text);
+                TbStatus.Text = "Markdown copied to the clipboard.";
+                Logger.Info("Markdown copied to clipboard.");
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Copy to clipboard failed.", ex);
+                MessageBox.Show(ex.Message, "Copy Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        /// <summary>Shows a thumbnail of the selected product image (or hides it when cleared).</summary>
+        private void UpdateImagePreview()
+        {
+            string path = TbImagePath.Text.Trim();
+            if (string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path))
+            {
+                ImgPreview.Source = null;
+                ImgPreviewFrame.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            try
+            {
+                var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; // don't lock the file
+                bmp.UriSource = new Uri(path);
+                bmp.DecodePixelHeight = 220;
+                bmp.EndInit();
+                bmp.Freeze();
+                ImgPreview.Source = bmp;
+                ImgPreviewFrame.Visibility = Visibility.Visible;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Could not show image preview for '{path}': {ex.Message}");
+                ImgPreview.Source = null;
+                ImgPreviewFrame.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -162,6 +229,7 @@ namespace DataSheetMaker
             {
                 TbImagePath.Text = ofd.FileName;
                 Logger.Info($"Image selected: '{ofd.FileName}'");
+                UpdateImagePreview();
             }
         }
 
@@ -169,6 +237,7 @@ namespace DataSheetMaker
         {
             TbImagePath.Text = string.Empty;
             Logger.Info("Image cleared.");
+            UpdateImagePreview();
         }
 
         private void BtnSettings_Click(object sender, RoutedEventArgs e)
