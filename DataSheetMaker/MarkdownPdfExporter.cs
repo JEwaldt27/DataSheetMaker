@@ -597,11 +597,25 @@ namespace DataSheetMaker
 
         private void DrawLine(Line line, double x, double y, double lineHeight)
         {
-            foreach (var seg in line)
+            // Draw neighbouring segments that share a font as one string, spaces included,
+            // so the PDF keeps real space characters (copy/paste, search and text extraction need them).
+            int i = 0;
+            while (i < line.Count)
             {
-                if (seg.Text != " ")
-                    _gfx.DrawString(seg.Text, seg.Font, _textBrush, new XRect(x, y, seg.Width + 1, lineHeight), XStringFormats.TopLeft);
-                x += seg.Width;
+                var font = line[i].Font;
+                var text = new StringBuilder();
+                double width = 0;
+                while (i < line.Count && line[i].Font == font)
+                {
+                    text.Append(line[i].Text);
+                    width += line[i].Width;
+                    i++;
+                }
+                // Invisible trailing space at the end of each line/cell, so text extractors
+                // don't glue the last word onto the next line or table cell.
+                if (i == line.Count) text.Append(' ');
+                _gfx.DrawString(text.ToString(), font, _textBrush, new XRect(x, y, width + 1, lineHeight), XStringFormats.TopLeft);
+                x += width;
             }
         }
 
