@@ -39,23 +39,33 @@ namespace DataSheetMaker
             try
             {
                 bool useClaude = (CbAiProvider.SelectedIndex == 1);
+                Logger.Info($"Generate clicked. Provider: {(useClaude ? "Claude" : "OpenAI")}");
 
                 string credentialName = useClaude ? "Anthropic_API_Key" : "OpenAI_API_Key";
-                string apiKey = GetWindowsCredentialSecret(credentialName);
+                string? apiKey = GetWindowsCredentialSecret(credentialName);
                 if (string.IsNullOrWhiteSpace(apiKey))
                 {
+                    Logger.Warn($"Windows Credential '{credentialName}' was not found or is empty.");
                     MessageBox.Show($"Windows Credential '{credentialName}' was not found (Generic Credential).",
                         "Missing API Key", MessageBoxButton.OK, MessageBoxImage.Error);
                     return;
                 }
+                Logger.Info($"API key found in Windows Credential '{credentialName}' (length {apiKey.Length}; value not logged).");
 
                 string url = TbUrl.Text.Trim();
                 string productName = TbProductName.Text.Trim();
                 string notes = TbNotes.Text.Trim();
                 string pdfPath = TbPdfPath.Text.Trim();
 
+                Logger.Info($"Input - Product URL: '{url}'");
+                Logger.Info($"Input - Product Name: '{productName}'");
+                Logger.Info($"Input - Source PDF: '{pdfPath}'");
+                Logger.Info($"Input - Image: '{TbImagePath.Text.Trim()}'");
+                Logger.Block("EXTRA NOTES", notes);
+
                 if (string.IsNullOrWhiteSpace(url) && string.IsNullOrWhiteSpace(pdfPath))
                 {
+                    Logger.Warn("No Product URL or Source PDF given; generation stopped.");
                     MessageBox.Show("Enter a Product URL or select a Source PDF.",
                         "Missing Source", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
@@ -69,30 +79,46 @@ namespace DataSheetMaker
 
                 if (!string.IsNullOrWhiteSpace(pdfPath))
                 {
+                    if (!string.IsNullOrWhiteSpace(url))
+                        Logger.Info("Both a URL and a PDF were given; using the PDF and ignoring the URL.");
+
                     TbStatus.Text = "Reading source PDF...";
                     sourceText = GetPdfText(pdfPath);
                     if (string.IsNullOrWhiteSpace(sourceText))
+                    {
+                        Logger.Warn("No text could be extracted from the PDF.");
                         MessageBox.Show("Could not extract text from the PDF (it may be scanned).",
                             "PDF Text Empty", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
                 }
                 else
                 {
                     TbStatus.Text = "Downloading product page...";
                     sourceText = await GetProductPageTextAsync(url);
+                    if (string.IsNullOrWhiteSpace(sourceText))
+                        Logger.Warn("No text was obtained from the product page; the AI will have no source text.");
                 }
+
+                Logger.Block("SOURCE TEXT", sourceText);
 
                 TbStatus.Text = "Generating datasheet...";
                 string prompt = BuildPrompt(url, productName, notes, sourceText);
+                Logger.Block("PROMPT", prompt);
+
                 string markdown = useClaude
                     ? await CallClaudeAsync(apiKey, prompt)
                     : await CallOpenAiAsync(apiKey, prompt);
 
+                Logger.Block("DATASHEET MARKDOWN", markdown);
+
                 TbOutput.Text = markdown;
                 TbStatus.Text = "Done.";
                 BtnExportPdf.IsEnabled = true;
+                Logger.Info("Generate finished successfully.");
             }
             catch (Exception ex)
             {
+                Logger.Error("Generate failed.", ex);
                 TbStatus.Text = "Error.";
                 MessageBox.Show(ex.Message, "Generate Error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
@@ -112,12 +138,16 @@ namespace DataSheetMaker
             };
 
             if (ofd.ShowDialog() == true)
+            {
                 TbPdfPath.Text = ofd.FileName;
+                Logger.Info($"Source PDF selected: '{ofd.FileName}'");
+            }
         }
 
         private void BtnClearPdf_Click(object sender, RoutedEventArgs e)
         {
             TbPdfPath.Text = string.Empty;
+            Logger.Info("Source PDF cleared.");
         }
 
         private void BtnBrowseImage_Click(object sender, RoutedEventArgs e)
@@ -129,12 +159,21 @@ namespace DataSheetMaker
             };
 
             if (ofd.ShowDialog() == true)
+            {
                 TbImagePath.Text = ofd.FileName;
+                Logger.Info($"Image selected: '{ofd.FileName}'");
+            }
         }
 
         private void BtnClearImage_Click(object sender, RoutedEventArgs e)
         {
             TbImagePath.Text = string.Empty;
+            Logger.Info("Image cleared.");
+        }
+
+        private void BtnSettings_Click(object sender, RoutedEventArgs e)
+        {
+            new SettingsWindow { Owner = this }.ShowDialog();
         }
 
         private void BtnExportPdf_Click(object sender, RoutedEventArgs e)
@@ -159,15 +198,22 @@ namespace DataSheetMaker
                 };
 
                 if (sfd.ShowDialog() != true)
+                {
+                    Logger.Info("PDF export cancelled.");
                     return;
+                }
 
-                ExportMarkdownToPdf(markdown, TbImagePath.Text.Trim(), sfd.FileName);
+                Logger.Info($"Exporting PDF to '{sfd.FileName}' (image: '{TbImagePath.Text.Trim()}').");
+                Logger.Block("MARKDOWN BEING EXPORTED", markdown);
+                new MarkdownPdfExporter().Export(markdown, TbImagePath.Text.Trim(), sfd.FileName);
+                Logger.Info("PDF export finished successfully.");
 
                 MessageBox.Show($"PDF saved to:\n{sfd.FileName}", "Export complete",
                     MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
+                Logger.Error("PDF export failed.", ex);
                 MessageBox.Show(ex.Message, "PDF Export Error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -196,8 +242,12 @@ namespace DataSheetMaker
             req.Headers.Add("Authorization", $"Bearer {apiKey}");
             req.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
+            Logger.Info($"Calling OpenAI: POST {requestUri}, model {requestBody.model}, request size {json.Length} chars.");
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             using HttpResponseMessage resp = await _httpClient.SendAsync(req);
             string respJson = await resp.Content.ReadAsStringAsync();
+            Logger.Info($"OpenAI responded {(int)resp.StatusCode} {resp.StatusCode} in {sw.ElapsedMilliseconds} ms.");
+            Logger.Block("OPENAI RAW RESPONSE", respJson);
 
             if (!resp.IsSuccessStatusCode)
                 throw new Exception($"OpenAI API error ({(int)resp.StatusCode}): {respJson}");
@@ -232,16 +282,25 @@ namespace DataSheetMaker
             req.Headers.Add("anthropic-version", "2023-06-01");
             req.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
+            Logger.Info($"Calling Anthropic: POST {requestUri}, model {requestBody.model}, max_tokens {requestBody.max_tokens}, request size {json.Length} chars.");
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             using HttpResponseMessage resp = await _httpClient.SendAsync(req);
             string respJson = await resp.Content.ReadAsStringAsync();
+            Logger.Info($"Anthropic responded {(int)resp.StatusCode} {resp.StatusCode} in {sw.ElapsedMilliseconds} ms.");
+            Logger.Block("ANTHROPIC RAW RESPONSE", respJson);
 
             if (!resp.IsSuccessStatusCode)
                 throw new Exception($"Anthropic API error ({(int)resp.StatusCode}): {respJson}");
 
+            // The response can hold several content blocks (e.g. a "thinking" block before the
+            // answer), so join every "text" block instead of assuming the first block is the answer.
             var obj = JObject.Parse(respJson);
-            var content = (string?)obj["content"]?[0]?["text"];
+            var textBlocks = (obj["content"] as JArray ?? new JArray())
+                .Where(b => (string?)b["type"] == "text")
+                .Select(b => (string?)b["text"]);
+            string content = string.Join("\n", textBlocks);
             if (string.IsNullOrWhiteSpace(content))
-                throw new Exception("Anthropic API returned an empty response.");
+                throw new Exception($"Anthropic API returned no text (stop_reason: {(string?)obj["stop_reason"] ?? "unknown"}).");
 
             return content.Trim();
         }
@@ -255,7 +314,9 @@ namespace DataSheetMaker
 
             try
             {
+                Logger.Info($"Downloading product page: {url}");
                 string html = await _httpClient.GetStringAsync(url);
+                Logger.Info($"Downloaded {html.Length} chars of HTML.");
 
                 var doc = new HtmlDocument();
                 doc.LoadHtml(html);
@@ -264,12 +325,17 @@ namespace DataSheetMaker
                 text = System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ").Trim();
 
                 int maxChars = 12000;
-                if (text.Length > maxChars) text = text.Substring(0, maxChars);
+                if (text.Length > maxChars)
+                {
+                    Logger.Info($"Page text is {text.Length} chars; cut to {maxChars}.");
+                    text = text.Substring(0, maxChars);
+                }
 
                 return text;
             }
-            catch
+            catch (Exception ex)
             {
+                Logger.Error($"Downloading or reading the product page failed: {url}", ex);
                 return string.Empty;
             }
         }
@@ -277,7 +343,10 @@ namespace DataSheetMaker
         private string GetPdfText(string pdfPath)
         {
             if (string.IsNullOrWhiteSpace(pdfPath) || !System.IO.File.Exists(pdfPath))
+            {
+                Logger.Warn($"Source PDF not found: '{pdfPath}'");
                 return string.Empty;
+            }
 
             try
             {
@@ -285,6 +354,7 @@ namespace DataSheetMaker
 
                 using (var document = UglyToad.PdfPig.PdfDocument.Open(pdfPath))
                 {
+                    Logger.Info($"Reading PDF '{pdfPath}' ({document.NumberOfPages} pages).");
                     foreach (var page in document.GetPages())
                     {
                         sb.AppendLine(page.Text);
@@ -294,12 +364,17 @@ namespace DataSheetMaker
                 string text = System.Text.RegularExpressions.Regex.Replace(sb.ToString(), @"\s+", " ").Trim();
 
                 int maxChars = 12000;
-                if (text.Length > maxChars) text = text.Substring(0, maxChars);
+                if (text.Length > maxChars)
+                {
+                    Logger.Info($"PDF text is {text.Length} chars; cut to {maxChars}.");
+                    text = text.Substring(0, maxChars);
+                }
 
                 return text;
             }
-            catch
+            catch (Exception ex)
             {
+                Logger.Error($"Reading the source PDF failed: '{pdfPath}'", ex);
                 return string.Empty;
             }
         }
@@ -357,218 +432,6 @@ namespace DataSheetMaker
             sb.AppendLine("Only respond with markdown.");
 
             return sb.ToString();
-        }
-
-        // ===================== PDF EXPORT =====================
-
-        private void ExportMarkdownToPdf(string markdown, string imagePath, string pdfPath)
-        {
-            var doc = new PdfDocument();
-            doc.Info.Title = "Product Datasheet";
-
-            double margin = 40;
-
-            PdfPage page = doc.AddPage();
-            XGraphics gfx = XGraphics.FromPdfPage(page);
-
-            double contentWidth = page.Width - 2 * margin;
-            double y = margin;
-
-            var titleFont = new XFont("Arial", 16, XFontStyle.Bold);
-            var headerFont = new XFont("Arial", 12, XFontStyle.Bold);
-            var bodyFont = new XFont("Arial", 10);
-
-            double titleLineHeight = gfx.MeasureString("Ag", titleFont).Height;
-            double headerLineHeight = gfx.MeasureString("Ag", headerFont).Height;
-            double bodyLineHeight = gfx.MeasureString("Ag", bodyFont).Height;
-
-            string[] lines = (markdown ?? string.Empty).Replace("\r\n", "\n").Split('\n');
-
-            string title = "Datasheet";
-            int startIndex = 0;
-            for (int i = 0; i < lines.Length; i++)
-            {
-                string t = lines[i].Trim();
-                if (t.StartsWith("# "))
-                {
-                    title = t.Substring(2).Trim();
-                    startIndex = i + 1;
-                    break;
-                }
-            }
-
-            double BottomLimit() => page.Height - margin;
-
-            void NewPage()
-            {
-                gfx.Dispose();
-                page = doc.AddPage();
-                gfx = XGraphics.FromPdfPage(page);
-                contentWidth = page.Width - 2 * margin;
-                y = margin;
-            }
-
-            // Title (first page)
-            double titleBaselineY = y + titleLineHeight;
-            gfx.DrawString(title, titleFont, XBrushes.Black, new XPoint(margin, titleBaselineY));
-            double titleLineY = titleBaselineY + 2;
-            gfx.DrawLine(XPens.Black, margin, titleLineY, page.Width - margin, titleLineY);
-            y = titleLineY + 15;
-
-            // Image under title
-            double maxImageHeight = 180;
-
-            if (!string.IsNullOrWhiteSpace(imagePath) && System.IO.File.Exists(imagePath))
-            {
-                using (var img = XImage.FromFile(imagePath))
-                {
-                    double imgW = img.PixelWidth > 0 ? img.PixelWidth : contentWidth;
-                    double imgH = img.PixelHeight > 0 ? img.PixelHeight : maxImageHeight;
-
-                    double scale = maxImageHeight / imgH;
-                    double drawW = imgW * scale;
-                    double drawH = imgH * scale;
-
-                    if (drawW > contentWidth)
-                    {
-                        double ws = contentWidth / drawW;
-                        drawW *= ws;
-                        drawH *= ws;
-                    }
-
-                    if (y + drawH + 20 > BottomLimit())
-                        NewPage();
-
-                    double x = margin + (contentWidth - drawW) / 2.0;
-                    gfx.DrawImage(img, x, y, drawW, drawH);
-                    y += drawH + 20;
-                }
-            }
-
-            bool skippingReferences = false;
-
-            for (int i = startIndex; i < lines.Length; i++)
-            {
-                string tight = lines[i].Trim();
-
-                if (string.IsNullOrWhiteSpace(tight))
-                {
-                    if (!skippingReferences)
-                    {
-                        y += bodyLineHeight * 0.6;
-                        if (y > BottomLimit()) NewPage();
-                    }
-                    continue;
-                }
-
-                if (tight.StartsWith("#"))
-                {
-                    string headerText = tight.TrimStart('#').Trim();
-
-                    if (headerText.Equals("References", StringComparison.OrdinalIgnoreCase) ||
-                        headerText.Equals("Reference", StringComparison.OrdinalIgnoreCase))
-                    {
-                        skippingReferences = true;
-                        continue;
-                    }
-
-                    skippingReferences = false;
-
-                    if (y + headerLineHeight * 2 > BottomLimit())
-                        NewPage();
-
-                    y += bodyLineHeight * 0.8;
-
-                    double headerBaselineY = y + headerLineHeight;
-                    gfx.DrawString(headerText, headerFont, XBrushes.Black, new XPoint(margin, headerBaselineY));
-
-                    double underlineY = headerBaselineY + 2;
-                    gfx.DrawLine(XPens.Black, margin, underlineY, page.Width - margin, underlineY);
-
-                    y = underlineY + bodyLineHeight * 0.4;
-                    continue;
-                }
-
-                if (skippingReferences)
-                    continue;
-
-                string bodyLineText = tight;
-
-                if (bodyLineText.StartsWith("- "))
-                    bodyLineText = "• " + bodyLineText.Substring(2).TrimStart();
-                else if (bodyLineText.StartsWith("* "))
-                    bodyLineText = "• " + bodyLineText.Substring(2).TrimStart();
-
-                y = DrawWrappedText(bodyLineText, bodyFont, margin, contentWidth, y, margin, doc, ref page, ref gfx, bodyLineHeight);
-
-                if (y > BottomLimit())
-                    NewPage();
-            }
-
-            gfx.Dispose();
-            doc.Save(pdfPath);
-            doc.Close();
-        }
-
-        private double DrawWrappedText(string text, XFont font,
-                                       double x, double width,
-                                       double y, double margin,
-                                       PdfDocument doc,
-                                       ref PdfPage page,
-                                       ref XGraphics gfx,
-                                       double lineHeight)
-        {
-            if (string.IsNullOrWhiteSpace(text))
-                return y;
-
-            string[] words = text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            var lineBuilder = new StringBuilder();
-
-            foreach (var word in words)
-            {
-                string candidate = lineBuilder.Length == 0 ? word : lineBuilder + " " + word;
-                double candidateWidth = gfx.MeasureString(candidate, font).Width;
-
-                if (candidateWidth > width && lineBuilder.Length > 0)
-                {
-                    double bottom = page.Height - margin;
-                    if (y + lineHeight > bottom)
-                    {
-                        gfx.Dispose();
-                        page = doc.AddPage();
-                        gfx = XGraphics.FromPdfPage(page);
-                        y = margin;
-                    }
-
-                    gfx.DrawString(lineBuilder.ToString(), font, XBrushes.Black, new XPoint(x, y + lineHeight));
-                    y += lineHeight;
-
-                    lineBuilder.Clear();
-                    lineBuilder.Append(word);
-                }
-                else
-                {
-                    if (lineBuilder.Length > 0) lineBuilder.Append(' ');
-                    lineBuilder.Append(word);
-                }
-            }
-
-            if (lineBuilder.Length > 0)
-            {
-                double bottom = page.Height - margin;
-                if (y + lineHeight > bottom)
-                {
-                    gfx.Dispose();
-                    page = doc.AddPage();
-                    gfx = XGraphics.FromPdfPage(page);
-                    y = margin;
-                }
-
-                gfx.DrawString(lineBuilder.ToString(), font, XBrushes.Black, new XPoint(x, y + lineHeight));
-                y += lineHeight;
-            }
-
-            return y + lineHeight * 0.1;
         }
 
         // ===================== UTIL =====================

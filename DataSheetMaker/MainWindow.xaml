@@ -87,6 +87,8 @@
                 <Button x:Name="BtnExportPdf" Width="150" Height="30"
                         Content="Export to PDF" IsEnabled="False"
                         Click="BtnExportPdf_Click"/>
+                <Button x:Name="BtnSettings" Width="90" Height="30" Margin="10,0,0,0"
+                        Content="Settings" Click="BtnSettings_Click"/>
             </StackPanel>
 
             <TextBlock x:Name="TbStatus"
